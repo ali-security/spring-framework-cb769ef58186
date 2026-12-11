@@ -155,6 +155,58 @@ public class VersionResourceResolverTests {
 		assertEquals("\"" + version + "\"", ((HttpResource)actual).getResponseHeaders().getETag());
 	}
 
+	@Test  // CVE-2026-41843
+	public void resolveResourceIgnoresInvalidDeVersionedPath() {
+		String[] invalidPaths = {
+				"../bar.css",
+				"/../bar.css",
+				"..%2Fbar.css",
+				"%2E%2E/bar.css",
+				"%252E%252E/bar.css",
+				"/WEB-INF/web.xml",
+				"/web-inf/web.xml",
+				"/Web-Inf/web.xml",
+				"/META-INF/MANIFEST.MF",
+				"/meta-inf/manifest.mf",
+				"/Meta-Inf/manifest.mf",
+				"url:/foo.css",
+				"file:/foo.css",
+				""
+		};
+		for (String invalidPath : invalidPaths) {
+			reset(this.chain, this.versionStrategy);
+			String versionFile = "bar-version.css";
+			String version = "version";
+			Resource expected = new ClassPathResource("test/bar.css", getClass());
+			given(this.chain.resolveResource(null, versionFile, this.locations)).willReturn(null);
+			given(this.chain.resolveResource(null, invalidPath, this.locations)).willReturn(expected);
+			given(this.versionStrategy.extractVersion(versionFile)).willReturn(version);
+			given(this.versionStrategy.removeVersion(versionFile, version)).willReturn(invalidPath);
+			given(this.versionStrategy.getResourceVersion(expected)).willReturn(version);
+
+			this.resolver.setStrategyMap(Collections.singletonMap("/**", this.versionStrategy));
+			Resource actual = this.resolver.resolveResourceInternal(null, versionFile, this.locations, this.chain);
+
+			assertNull("Resource resolved for invalid path [" + invalidPath + "]", actual);
+			verify(this.chain, never()).resolveResource(null, invalidPath, this.locations);
+		}
+	}
+
+	@Test  // CVE-2026-41843
+	public void resolveResourceRemovesVersionOnlyOnce() {
+		String versionFile = "..-sha/bar-sha.css";
+		Resource secret = new ClassPathResource("test/bar.css", getClass());
+		given(this.chain.resolveResource(null, versionFile, this.locations)).willReturn(null);
+		given(this.chain.resolveResource(null, "..-sha/bar.css", this.locations)).willReturn(null);
+		given(this.chain.resolveResource(null, "../bar.css", this.locations)).willReturn(secret);
+
+		this.resolver.setStrategyMap(Collections.singletonMap("/**", new ContentVersionStrategy()));
+		Resource actual = this.resolver.resolveResourceInternal(null, versionFile, this.locations, this.chain);
+
+		assertNull(actual);
+		verify(this.chain, never()).resolveResource(null, "../bar.css", this.locations);
+	}
+
 	@Test
 	public void getStrategyForPath() throws Exception {
 		Map<String, VersionStrategy> strategies = new HashMap<>();
